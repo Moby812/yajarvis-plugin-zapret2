@@ -13,7 +13,7 @@
 Проверено на:
 
 - Яндекс Станция Мини 2 без часов (`yandexmini_2`), прошивка quasar (Buildroot), aarch64
-- zapret2 `v1.0.6`, бинарник `linux-arm64` (`nfqws2`)
+- zapret2 `v1.0.8`, бинарник `linux-arm64` (`nfqws2`)
 
 Технически подойдёт любая Станция с root, `iptables` и поддержкой `NFQUEUE` в
 ядре. Установщик сам определяет архитектуру (`aarch64`, `armv7`, `x86_64`).
@@ -151,7 +151,7 @@ powershell -ExecutionPolicy Bypass -File .\windows-auto-install.ps1
    ```
 
 3. Дальше установщик всё сделает сам:
-   - скачает zapret2 v1.0.6 (`openwrt-embedded`) с GitHub;
+   - скачает zapret2 v1.0.8 (`openwrt-embedded`) с GitHub;
    - распакует нужную архитектуру (`ip2net`, `mdig`, `nfqws2`), Lua-скрипты и
      fake-блобы в `/data/opt/zapret2`;
    - скопирует `start.sh`, `stop.sh`, `uninstall.sh` и `hosts.txt`;
@@ -162,12 +162,12 @@ powershell -ExecutionPolicy Bypass -File .\windows-auto-install.ps1
 на колонку и укажите установщику путь к файлу:
 
 ```sh
-ZAPRET_TAR=/data/tmp/zapret2-v1.0.6-openwrt-embedded.tar.gz sh install.sh
+ZAPRET_TAR=/data/tmp/zapret2-v1.0.8-openwrt-embedded.tar.gz sh install.sh
 ```
 
 При необходимости параметры можно переопределить переменными окружения:
 `BASE` — куда ставить (по умолчанию `/data/opt/zapret2`), `ZAPRET_VER` — версия
-релиза (по умолчанию `v1.0.6`), `QNUM` — номер очереди NFQUEUE (по умолчанию
+релиза (по умолчанию `v1.0.8`), `QNUM` — номер очереди NFQUEUE (по умолчанию
 `200`), `ZAPRET_TAR` — путь к локальному архиву.
 
 ---
@@ -177,7 +177,7 @@ ZAPRET_TAR=/data/tmp/zapret2-v1.0.6-openwrt-embedded.tar.gz sh install.sh
 ### 4.1. Скачать и распаковать zapret2
 
 ```sh
-VER=v1.0.6
+VER=v1.0.8
 URL="https://github.com/bol-van/zapret2/releases/download/$VER/zapret2-$VER-openwrt-embedded.tar.gz"
 BASE=/data/opt/zapret2
 TMP=/data/tmp/zapret2-src

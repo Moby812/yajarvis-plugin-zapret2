@@ -1,8 +1,8 @@
 {
   "id": "yajarvis-zapret2",
-  "name": "Zapret (обход DPI)",
-  "version": "1.0.1",
-  "description": "Устанавливает zapret2 (обход DPI-блокировок YouTube, Discord и др.) прямо на Станцию и включает/выключает его по команде или из панели. Требует root и интернет с колонки.",
+  "name": "Zapret2 (обход DPI)",
+  "version": "2.0.0",
+  "description": "Устанавливает zapret2 (обход DPI-блокировок) прямо на Станцию с выбором стратегии",
   "author": "Moby812",
   "kind": "rust",
   "arch": "arm64",
@@ -10,7 +10,10 @@
   "category": "system",
   "icon": "shield",
   "main": "zapret-plugin",
-  "provides": ["tools", "commands"],
+  "provides": [
+    "tools",
+    "commands"
+  ],
   "min_core": "0.10.0",
   "settings": [
     {
@@ -26,6 +29,17 @@
       "type": "text",
       "default": "/data/opt/zapret2",
       "hint": "Куда плагин установит zapret2."
+    },
+    {
+      "key": "strategy",
+      "label": "Стратегия обхода",
+      "type": "select",
+      "default": "Legacy (HTTP + TLS)",
+      "options": [
+        "Legacy (HTTP + TLS)",
+        "Official v1.0.8 (HTTP + TLS + QUIC)"
+      ],
+      "hint": "Профиль параметров запуска zapret2. При смене стратегии работающий обход будет перезапущен."
     }
   ]
 }
