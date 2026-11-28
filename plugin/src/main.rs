@@ -18,6 +18,7 @@
 
 use jarvis_plugin_sdk::{Plugin, Response, Value, json, process};
 use std::{
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -41,6 +42,9 @@ const STOP_SH: &str = include_str!("../../files/stop.sh");
 const UNINSTALL_SH: &str = include_str!("../../files/uninstall.sh");
 const HOSTS_TXT: &str = include_str!("../../files/hosts.txt");
 const S99_ZAPRET2: &str = include_str!("../../files/S99zapret2");
+const STRATEGY_LEGACY: &str = include_str!("../../files/strategies/legacy.conf");
+const STRATEGY_OFFICIAL_V1_0_8: &str =
+    include_str!("../../files/strategies/official-v1.0.8.conf");
 
 fn effective_path() -> String {
     std::env::var("PATH")
@@ -59,9 +63,34 @@ fn parse_base(settings: &serde_json::Map<String, Value>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(DEFAULT_BASE))
 }
 
+fn parse_strategy(settings: &serde_json::Map<String, Value>) -> String {
+    match settings.get("strategy").and_then(Value::as_str).map(str::trim) {
+        Some("Official v1.0.8 (HTTP + TLS + QUIC)") |
+        Some("official-v1.0.8") => "official-v1.0.8".to_string(),
+
+        Some("official-v1.0.6") => {
+            eprintln!(
+                "[zapret] стратегия official-v1.0.6 устарела, используется official-v1.0.8"
+            );
+            "official-v1.0.8".to_string()
+        }
+
+        Some("Legacy (HTTP + TLS)") |
+        Some("legacy") |
+        None |
+        Some("") => "legacy".to_string(),
+
+        Some(value) => {
+            eprintln!("[zapret] неизвестная стратегия '{}', используется legacy", value);
+            "legacy".to_string()
+        }
+    }
+}
+
 struct State {
     enabled: bool,
     base: PathBuf,
+    strategy: String,
 }
 
 #[derive(Clone)]
@@ -77,11 +106,16 @@ impl Zapret {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let base = parse_base(settings);
+        let strategy = parse_strategy(settings);
         // Рабочий каталог процесса (данные плагина). Сюда кладём временные
         // скрипты установки.
         let work_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/tmp"));
         Zapret {
-            state: Arc::new(Mutex::new(State { enabled, base })),
+            state: Arc::new(Mutex::new(State {
+                enabled,
+                base,
+                strategy,
+            })),
             work_dir,
         }
     }
@@ -103,6 +137,18 @@ impl Zapret {
         self.base().join("start.sh").is_file()
     }
 
+    /// Сохраняет выбранную стратегию в каталоге установленного zapret2.
+    fn write_strategy_selection(&self) -> Result<(), String> {
+        let (base, strategy) = {
+            let st = self.state.lock().unwrap();
+            (st.base.clone(), st.strategy.clone())
+        };
+
+        let path = base.join("strategy");
+        std::fs::write(&path, format!("{}\n", strategy))
+            .map_err(|e| format!("не удалось сохранить стратегию в {}: {}", path.display(), e))
+    }
+
     /// Материализует встроенные скрипты в подкаталог работы плагина.
     fn materialize_scripts(&self) -> Result<PathBuf, String> {
         let dir = self.work_dir.join("zapret-files");
@@ -115,12 +161,81 @@ impl Zapret {
             ("uninstall.sh", UNINSTALL_SH),
             ("hosts.txt", HOSTS_TXT),
             ("S99zapret2", S99_ZAPRET2),
+            ("strategies/legacy.conf", STRATEGY_LEGACY),
+            ("strategies/official-v1.0.8.conf", STRATEGY_OFFICIAL_V1_0_8),
         ];
         for (name, content) in files {
-            std::fs::write(dir.join(name), content)
+            let path = dir.join(name);
+
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("не удалось создать {}: {}", parent.display(), e))?;
+            }
+
+            std::fs::write(&path, content)
                 .map_err(|e| format!("не удалось записать {}: {}", name, e))?;
         }
         Ok(dir)
+    }
+
+    /// Обновляет файлы плагина в уже установленном каталоге zapret2.
+    /// Пользовательские hosts.txt и существующие профили не перезаписываются.
+    fn sync_installed_files(&self, src: &Path) -> Result<(), String> {
+        let base = self.base();
+
+        std::fs::create_dir_all(&base)
+            .map_err(|e| format!("не удалось создать {}: {}", base.display(), e))?;
+
+        // Штатные исполняемые скрипты обновляем из ресурсов плагина.
+        for (name, content) in [
+            ("start.sh", START_SH),
+            ("stop.sh", STOP_SH),
+            ("uninstall.sh", UNINSTALL_SH),
+        ] {
+            let path = base.join(name);
+            std::fs::write(&path, content)
+                .map_err(|e| format!("не удалось обновить {}: {}", path.display(), e))?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("не удалось выставить права {}: {}", path.display(), e))?;
+        }
+
+        // hosts.txt — пользовательский файл, создаём только при отсутствии.
+        let hosts = base.join("hosts.txt");
+        if !hosts.exists() {
+            std::fs::write(&hosts, HOSTS_TXT)
+                .map_err(|e| format!("не удалось создать {}: {}", hosts.display(), e))?;
+        }
+
+        // Шаблон автозапуска адаптируем под выбранный BASE.
+        let base_text = base.to_string_lossy();
+        let init_script = S99_ZAPRET2.replace("/data/opt/zapret2", base_text.as_ref());
+        let init_path = base.join("S99zapret2");
+        std::fs::write(&init_path, init_script)
+            .map_err(|e| format!("не удалось обновить {}: {}", init_path.display(), e))?;
+        std::fs::set_permissions(&init_path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("не удалось выставить права {}: {}", init_path.display(), e))?;
+
+        // Профили добавляем только при отсутствии: пользовательские изменения сохраняются.
+        let strategies = base.join("strategies");
+        std::fs::create_dir_all(&strategies)
+            .map_err(|e| format!("не удалось создать {}: {}", strategies.display(), e))?;
+
+        for name in [
+            "legacy.conf",
+            "official-v1.0.8.conf",
+        ] {
+            let destination = strategies.join(name);
+            if !destination.exists() {
+                let source = src.join("strategies").join(name);
+                let data = std::fs::read(&source)
+                    .map_err(|e| format!("не удалось прочитать {}: {}", source.display(), e))?;
+                std::fs::write(&destination, data)
+                    .map_err(|e| format!("не удалось создать {}: {}", destination.display(), e))?;
+            }
+        }
+
+        self.write_strategy_selection()?;
+        Ok(())
     }
 
     /// Есть ли живой процесс nfqws2.
@@ -191,16 +306,34 @@ impl Zapret {
 
     /// Полная установка zapret2, если его ещё нет.
     async fn ensure_installed(&self) -> Result<String, String> {
-        if self.is_installed() {
-            return Ok("zapret2 уже установлен".to_string());
-        }
+        let already_installed = self.is_installed();
         let src = self.materialize_scripts()?;
-        eprintln!("[zapret] установка из {}", src.display());
-        let install_script = src.join("install.sh");
-        let base = self.base().display().to_string();
-        // install.sh сам читает config-файлы из каталога, где он лежит.
-        self.run_script_with_env(&install_script, &[("BASE", &base)])
-            .await
+
+        let base_dir = self.base();
+        let base = base_dir.display().to_string();
+
+        let result = if already_installed {
+            "zapret2 уже установлен".to_string()
+        } else {
+            eprintln!("[zapret] установка из {}", src.display());
+            let install_script = src.join("install.sh");
+
+            // install.sh выполняет первоначальную установку и запуск.
+            self.run_script_with_env(&install_script, &[("BASE", &base)])
+                .await?
+        };
+
+        self.sync_installed_files(&src)?;
+
+        // При первой установке install.sh мог запустить legacy.
+        // Перезапускаем обновлённый start.sh с выбранной стратегией.
+        if !already_installed {
+            let start_script = base_dir.join("start.sh");
+            self.run_script_with_env(&start_script, &[("BASE", &base)])
+                .await?;
+        }
+
+        Ok(result)
     }
 
     /// Удаление zapret2 (используется из инструмента "zapret_uninstall").
@@ -246,6 +379,51 @@ impl Zapret {
             "zapret2 выключен".to_string()
         })
     }
+
+    /// Применяет новую стратегию без изменения состояния панельного тумблера.
+    async fn apply_strategy_change(&self, want: bool) -> Result<String, String> {
+        self.set_enabled(want);
+
+        if !want {
+            // Сохраняем выбранную стратегию, если zapret2 уже установлен.
+            if self.is_installed() {
+                let src = self.materialize_scripts()?;
+                self.sync_installed_files(&src)?;
+            }
+
+            // Если обход работал, выключаем его.
+            self.set_running(false).await?;
+
+            return Ok("Стратегия сохранена; обход выключен".to_string());
+        }
+
+        let already_installed = self.is_installed();
+
+        // Установка или синхронизация файлов и сохранение выбранной стратегии.
+        self.ensure_installed().await?;
+
+        // При первой установке ensure_installed уже запустил нужную стратегию.
+        if !already_installed {
+            return Ok("Стратегия применена; zapret2 установлен и запущен".to_string());
+        }
+
+        let base_dir = self.base();
+        let base = base_dir.display().to_string();
+
+        // Останавливаем работающий экземпляр перед запуском с новым профилем.
+        if self.is_running().await {
+            let stop_script = base_dir.join("stop.sh");
+            self.run_script_with_env(&stop_script, &[("BASE", &base)])
+                .await?;
+        }
+
+        let start_script = base_dir.join("start.sh");
+        self.run_script_with_env(&start_script, &[("BASE", &base)])
+            .await?;
+
+        Ok("Стратегия применена, zapret2 запущен с новой конфигурацией".to_string())
+    }
+
 
     /// Обрабатывает голосовую/быструю команду. Null — не наша фраза.
     /// У ядра таймаут на `command` равен 2 с, поэтому первичную установку запускаем в фоне.
@@ -317,16 +495,31 @@ impl Plugin for Zapret {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let new_base = parse_base(&settings);
-        {
+        let new_strategy = parse_strategy(&settings);
+
+        let strategy_changed = {
             let mut st = self.state.lock().unwrap();
+            let changed = st.strategy != new_strategy;
             st.base = new_base;
-        }
-        eprintln!("[zapret] панель изменила enabled -> {}", want);
-        // Панельный тумблер. Синхронизируем zapret асинхронно в фоне.
+            st.strategy = new_strategy;
+            changed
+        };
+
+        eprintln!(
+            "[zapret] панель изменила enabled -> {}, strategy_changed -> {}",
+            want, strategy_changed
+        );
+
         let this = self.clone();
         tokio::spawn(async move {
-            if let Err(e) = this.set_running(want).await {
-                eprintln!("[zapret] не удалось применить настройку панели: {}", e);
+            let result = if strategy_changed {
+                this.apply_strategy_change(want).await
+            } else {
+                this.set_running(want).await
+            };
+
+            if let Err(e) = result {
+                eprintln!("[zapret] не удалось применить настройки панели: {}", e);
             }
         });
     }

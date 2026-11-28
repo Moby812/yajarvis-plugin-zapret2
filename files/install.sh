@@ -10,11 +10,11 @@
 #   sh install.sh
 #
 # Установка без интернета (архив уже скачан и передан на станцию):
-#   ZAPRET_TAR=/data/tmp/zapret2-v1.0.6-openwrt-embedded.tar.gz sh install.sh
+#   ZAPRET_TAR=/data/tmp/zapret2-v1.0.8-openwrt-embedded.tar.gz sh install.sh
 #
 # Параметры (переменные окружения):
 #   BASE=/data/opt/zapret2   каталог установки
-#   ZAPRET_VER=v1.0.6        тег релиза (буква "v" в начале обязательна)
+#   ZAPRET_VER=v1.0.8        тег релиза (буква "v" в начале обязательна)
 #   ZAPRET_TAR=/path.tar.gz  локальный архив вместо скачивания
 #   QNUM=200                 номер очереди NFQUEUE
 #
@@ -32,7 +32,7 @@ set -eu
 # ---- Параметры установки ----------------------------------------------------
 # Значения по умолчанию можно переопределить переменными окружения.
 BASE=${BASE:-/data/opt/zapret2}   # куда ставить zapret2
-VER=${ZAPRET_VER:-v1.0.6}         # версия релиза zapret2
+VER=${ZAPRET_VER:-v1.0.8}         # версия релиза zapret2
 QNUM=${QNUM:-200}                 # номер очереди NFQUEUE (общий для nfqws2 и iptables)
 URL="https://github.com/bol-van/zapret2/releases/download/$VER/zapret2-$VER-openwrt-embedded.tar.gz"
 ZAPRET_TAR=${ZAPRET_TAR:-}        # пусто = скачивать архив из интернета
@@ -191,6 +191,30 @@ if [ "$BASE" = "/data/opt/zapret2" ]; then
 else
     ESC_BASE=$(printf '%s' "$BASE" | sed 's/[&#]/\\&/g')
     sed "s#/data/opt/zapret2#$ESC_BASE#g" "$SRCDIR/S99zapret2" > "$BASE/S99zapret2"
+fi
+
+# ---- Каталог стратегий -----------------------------------------------------
+[ -d "$SRCDIR/strategies" ] || die "missing $SRCDIR/strategies"
+[ -f "$SRCDIR/strategies/legacy.conf" ] || die "missing legacy.conf"
+[ -f "$SRCDIR/strategies/official-v1.0.8.conf" ] || die "missing official-v1.0.8.conf"
+
+mkdir -p "$BASE/strategies"
+
+for f in "$SRCDIR"/strategies/*.conf; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    if [ -f "$BASE/strategies/$name" ]; then
+        say "keeping existing strategy: $name"
+    else
+        cp "$f" "$BASE/strategies/$name"
+        say "installed strategy: $name"
+    fi
+done
+
+# Выбор стратегии сохраняем между переустановками.
+if [ ! -f "$BASE/strategy" ]; then
+    printf '%s\n' "legacy" > "$BASE/strategy"
+    say "default strategy: legacy"
 fi
 
 chmod 755 "$BASE/start.sh" "$BASE/stop.sh" "$BASE/uninstall.sh" "$BASE/S99zapret2"

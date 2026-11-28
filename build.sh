@@ -42,8 +42,8 @@ build_one() {
     sed "s/\"arch\"[[:space:]]*:[[:space:]]*\"[^\"]*\"/\"arch\": \"$arch\"/" plugin.json > "$out_dir/plugin.json"
 
     echo ">> Упаковка $zipname ..."
-    rm -f "../../$zipname"
-    (cd "$out_dir" && zip -q -r "../../$zipname" "$BIN" plugin.json)
+    rm -f "../$zipname"
+    (cd "$out_dir" && zip -q -r "../../../$zipname" "$BIN" plugin.json)
     echo ">> Готово: $zipname"
 }
 
